@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>日大气污染物或气象变量数据</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+    }
+
+    select, input[type="date"] {
+      margin-right: 10px;
+      padding: 5px;
+    }
+
+    button {
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    #status {
+      margin-top: 20px;
+      font-weight: bold;
+    }
+
+    svg {
+      margin-top: 30px;
+      border: 1px solid #ccc;
+    }
+
+    .tooltip {
+      position: absolute;
+      opacity: 0;
+      background-color: rgba(0,0,0,0.7);
+      color: white;
+      padding: 5px;
+      border-radius: 3px;
+      font-size: 12px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>可视化日大气污染数据</h1>
+
+  <label for="data-type-select">选择数据类型: </label>
+  <select id="data-type-select" onchange="updateVariableOptions()">
+    <option value="pollutant">污染物</option>
+    <option value="meteorological">大气变量</option>
+  </select>
+
+  <label for="date-picker">选择日期: </label>
+  <input type="date" id="date-picker" min="2013-01-01" max="2017-01-31" value="2013-01-01">
+
+  <label for="variable-select">选择变量: </label>
+  <select id="variable-select"></select>
+
+  <button id="load-btn">加载数据</button>
+
+  <div id="status"></div>
+
+  <svg id="scatter-plot" width="2000" height="1700"></svg>
+
+  <script>
+    function updateVariableOptions() {
+      const dataType = d3.select("#data-type-select").property("value");
+      const variableSelect = d3.select("#variable-select");
+      variableSelect.html("");
+
+      let options = [];
+      if (dataType === "pollutant") {
+        options = [
+          { value: "PM2.5(微克每立方米)", label: "PM2.5" },
+          { value: " PM10(微克每立方米)", label: "PM10" },
+          { value: " SO2(微克每立方米)", label: "SO2" },
+          { value: " NO2(微克每立方米)", label: "NO2" },
+          { value: " CO(毫克每立方米)", label: "CO" },
+          { value: " O3(微克每立方米)", label: "O3" }
+        ];
+      } else if (dataType === "meteorological") {
+        options = [
+          { value: " U(m/s)", label: "纬向风速 (U)" },
+          { value: " V(m/s)", label: "经向风速 (V)" },
+          { value: " TEMP(K)", label: "温度 (TEMP)" },
+          { value: " RH(%)", label: "相对湿度 (RH)" },
+          { value: " PSFC(Pa)", label: "地面气压 (PSFC)" }
+        ];
+      }
+
+      options.forEach(option => {
+        variableSelect.append("option")
+          .attr("value", option.value)
+          .text(option.label);
+      });
+    }
+
+    window.onload = () => updateVariableOptions();
+
+    d3.select("#load-btn").on("click", () => {
+      const dateValue = d3.select("#date-picker").property("value");
+      const variable = d3.select("#variable-select").property("value");
+
+      const [year, month, day] = dateValue.split("-");
+      const folder = `${year}${month}`;
+      const filename = `CN-Reanalysis-daily-${year}${month}${day}00.csv`;
+      const path = `newdata/${folder}/${filename}`;
+
+      d3.select("#status").text("正在加载数据...");
+
+      d3.csv(path).then(data => {
+        console.log(`加载的文件名: ${filename}`);
+
+        data = data.filter(d => !isNaN(d[variable]) && !isNaN(d[' lon']) && !isNaN(d[' lat']));
+
+        if (data.length === 0) {
+          d3.select("#status").text("没有有效数据！").attr("class", "error");
+          return;
+        }
+
+        d3.select("#status").text("文件加载成功！").attr("class", "success");
+
+        drawScatterPlot(data, variable);
+      }).catch(err => {
+        d3.select("#status").text("❌ 找不到文件或加载失败：" + path).attr("class", "error");
+      });
+    });
+
+    function drawScatterPlot(data, variable) {
+      const xValues = data.map(d => +d[' lon']); 
+      const yValues = data.map(d => +d[' lat']);  
+      const zValues = data.map(d => +d[variable]);  
+
+      const svg = d3.select("#scatter-plot");
+      const svgWidth = svg.node().getBoundingClientRect().width;
+      const svgHeight = svg.node().getBoundingClientRect().height;
+
+      const xScale = d3.scaleLinear()
+          .domain([d3.min(xValues) , d3.max(xValues) ])
+          .range([50, svgWidth - 100]);
+
+      const yScale = d3.scaleLinear()
+          .domain([d3.min(yValues) , d3.max(yValues) ])
+          .range([svgHeight - 50, 50]);
+
+      const colorScale = d3.scaleSequential(d3.interpolateViridis)
+          .domain([d3.min(zValues), d3.max(zValues)]);
+
+      svg.selectAll("*").remove();
+
+      const tooltip = d3.select("body").append("div")
+          .attr("class", "tooltip");
+
+      svg.selectAll("circle")
+          .data(data)
+          .enter()
+          .append("circle")
+          .attr("cx", d => xScale(+d[' lon']))
+          .attr("cy", d => yScale(+d[' lat']))
+          .attr("r", 5)
+          .attr("fill", d => colorScale(+d[variable]))
+          .attr("stroke", "black")
+          .on("mouseover", function(event, d) {
+              tooltip.transition().duration(200).style("opacity", 1);
+              tooltip.html(`Lat: ${d[' lat']}<br>Lon: ${d[' lon']}<br>${variable}: ${d[variable]}`)
+                     .style("left", (event.pageX + 10) + "px")
+                     .style("top", (event.pageY - 28) + "px");
+          })
+          .on("mouseout", function() {
+              tooltip.transition().duration(500).style("opacity", 0);
+          });
+
+      svg.append("text")
+          .attr("x", svgWidth / 2)
+          .attr("y", 30)
+          .attr("text-anchor", "middle")
+          .text(`Scatter Plot of ${variable} vs Longitude and Latitude`);
+
+      const legendHeight = 300;
+      const legendWidth = 20;
+      const legendMargin = 50;
+
+      const legendScale = d3.scaleLinear()
+          .domain(colorScale.domain())
+          .range([legendHeight, 0]);
+
+      const legendAxis = d3.axisRight(legendScale).ticks(6);
+
+      const defs = svg.append("defs");
+      const linearGradient = defs.append("linearGradient")
+          .attr("id", "legend-gradient")
+          .attr("x1", "0%")
+          .attr("y1", "100%")
+          .attr("x2", "0%")
+          .attr("y2", "0%");
+
+      const legendStops = d3.range(0, 1.01, 0.01);
+      legendStops.forEach(d => {
+          linearGradient.append("stop")
+            .attr("offset", `${d * 100}%`)
+            .attr("stop-color", colorScale(colorScale.domain()[0] + d * (colorScale.domain()[1] - colorScale.domain()[0])));
+      });
+
+      svg.append("rect")
+          .attr("x", svgWidth - legendWidth - legendMargin)
+          .attr("y", 50)
+          .attr("width", legendWidth)
+          .attr("height", legendHeight)
+          .style("fill", "url(#legend-gradient)")
+          .style("stroke", "black");
+
+      svg.append("g")
+          .attr("transform", `translate(${svgWidth - legendMargin}, 50)`)
+          .call(legendAxis);
+
+      svg.append("text")
+          .attr("x", svgWidth - legendMargin - legendWidth / 2 - 20)
+          .attr("y", 40)
+          .attr("text-anchor", "middle")
+          .text(variable);
+    }
+  </script>
+
+</body>
+</html>

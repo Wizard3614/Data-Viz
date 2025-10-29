@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>日大气污染物或气象变量数据</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+    }
+    select, input {
+      margin-right: 10px;
+      padding: 5px;
+    }
+    button {
+      padding: 5px 10px;
+      margin-right: 5px;
+      cursor: pointer;
+    }
+    #status {
+      margin-top: 20px;
+      font-weight: bold;
+    }
+    svg {
+      margin-top: 30px;
+      border: 1px solid #ccc;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>可视化日大气污染数据（时间段动画）</h1>
+
+  <label>选择数据类型:</label>
+  <select id="data-type-select" onchange="updateVariableOptions()">
+    <option value="pollutant">污染物</option>
+    <option value="meteorological">大气变量</option>
+  </select>
+
+  <label>变量:</label>
+  <select id="variable-select"></select>
+
+  <label>起始日期:</label>
+  <input type="date" id="start-date" value="2013-01-01" min="2013-01-01" max="2017-12-31">
+
+  <label>结束日期:</label>
+  <input type="date" id="end-date" value="2013-01-10" min="2013-01-01" max="2017-12-31">
+
+  <button id="play-btn">播放</button>
+  <button id="pause-btn">暂停</button>
+  <button id="reset-btn">重置</button>
+
+  <div id="status"></div>
+
+  <svg id="scatter-plot" width="1200" height="800"></svg>
+
+  <script>
+    let timer = null;
+    let playing = false;
+    let allDates = [];
+    let currentIndex = 0;
+
+    function updateVariableOptions() {
+      const dataType = d3.select("#data-type-select").property("value");
+      const variableSelect = d3.select("#variable-select");
+      variableSelect.html("");
+
+      let options = [];
+      if (dataType === "pollutant") {
+        options = [
+          { value: "PM2.5(微克每立方米)", label: "PM2.5" },
+          { value: " PM10(微克每立方米)", label: "PM10" },
+          { value: " SO2(微克每立方米)", label: "SO2" },
+          { value: " NO2(微克每立方米)", label: "NO2" },
+          { value: " CO(毫克每立方米)", label: "CO" },
+          { value: " O3(微克每立方米)", label: "O3" }
+        ];
+      } else {
+        options = [
+          { value: " U(m/s)", label: "纬向风速 (U)" },
+          { value: " V(m/s)", label: "经向风速 (V)" },
+          { value: " TEMP(K)", label: "温度 (TEMP)" },
+          { value: " RH(%)", label: "相对湿度 (RH)" },
+          { value: " PSFC(Pa)", label: "地面气压 (PSFC)" }
+        ];
+      }
+
+      options.forEach(opt => variableSelect.append("option").attr("value", opt.value).text(opt.label));
+    }
+
+    window.onload = () => updateVariableOptions();
+
+    function generateDateRange(start, end) {
+      const startDate = new Date(start);
+      const endDate = new Date(end);
+      const dates = [];
+      for (let d = startDate; d <= endDate; d.setDate(d.getDate() + 1)) {
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const dd = String(d.getDate()).padStart(2, "0");
+        dates.push(`${yyyy}${mm}${dd}`);
+      }
+      return dates;
+    }
+
+    async function loadAndDraw(dateStr, variable) {
+      const folder = dateStr.slice(0, 6);
+      const filename = `CN-Reanalysis-daily-${dateStr}00.csv`;
+      const path = `newdata/${folder}/${filename}`;
+
+      d3.select("#status").text(`加载 ${filename}...`);
+
+      try {
+        const data = await d3.csv(path);
+        const filtered = data.filter(d => !isNaN(d[variable]) && !isNaN(d[" lon"]) && !isNaN(d[" lat"]));
+        drawScatterPlot(filtered, variable, dateStr);
+      } catch (e) {
+        d3.select("#status").text(`无法加载 ${filename}`);
+      }
+    }
+
+    function drawScatterPlot(data, variable, dateStr) {
+      const svg = d3.select("#scatter-plot");
+      const width = +svg.attr("width");
+      const height = +svg.attr("height");
+
+      const xScale = d3.scaleLinear()
+        .domain([d3.min(data, d => +d[" lon"]) , d3.max(data, d => +d[" lon"]) ])
+        .range([50, width - 100]);
+      const yScale = d3.scaleLinear()
+        .domain([d3.min(data, d => +d[" lat"]) , d3.max(data, d => +d[" lat"]) ])
+        .range([height - 50, 50]);
+      const colorScale = d3.scaleSequential(d3.interpolateViridis)
+        .domain([d3.min(data, d => +d[variable]), d3.max(data, d => +d[variable])]);
+
+      svg.selectAll("*").remove();
+
+      svg.selectAll("circle")
+        .data(data)
+        .enter()
+        .append("circle")
+        .attr("cx", d => xScale(+d[" lon"]))
+        .attr("cy", d => yScale(+d[" lat"]))
+        .attr("r", 4)
+        .attr("fill", d => colorScale(+d[variable]))
+        .attr("stroke", "black")
+        .attr("opacity", 0.8);
+
+      svg.append("text")
+        .attr("x", width / 2)
+        .attr("y", 25)
+        .attr("text-anchor", "middle")
+        .attr("font-size", "18px")
+        .text(`${dateStr} - ${variable}`);
+
+      d3.select("#status").text(`已加载 ${dateStr}`);
+    }
+
+    function startAnimation() {
+      if (playing) return;
+      playing = true;
+
+      const start = document.getElementById("start-date").value;
+      const end = document.getElementById("end-date").value;
+      const variable = d3.select("#variable-select").property("value");
+      allDates = generateDateRange(start, end);
+      currentIndex = 0;
+
+      timer = setInterval(() => {
+        if (currentIndex >= allDates.length) {
+          clearInterval(timer);
+          playing = false;
+          return;
+        }
+        loadAndDraw(allDates[currentIndex], variable);
+        currentIndex++;
+      }, 1500); 
+    }
+
+    function pauseAnimation() {
+      clearInterval(timer);
+      playing = false;
+    }
+
+    function resetAnimation() {
+      pauseAnimation();
+      currentIndex = 0;
+      d3.select("#status").text("已重置动画");
+      d3.select("#scatter-plot").selectAll("*").remove();
+    }
+
+    d3.select("#play-btn").on("click", startAnimation);
+    d3.select("#pause-btn").on("click", pauseAnimation);
+    d3.select("#reset-btn").on("click", resetAnimation);
+  </script>
+
+</body>
+</html>

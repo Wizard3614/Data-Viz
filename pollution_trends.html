@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>大气数据时间趋势图</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 30px;
+    }
+    #chart {
+      width: 100%;
+    }
+    .chart-container {
+      margin-bottom: 40px;
+    }
+    select, input[type="date"], input[type="month"], input[type="number"] {
+      padding: 10px;
+      margin: 10px;
+    }
+    button {
+      padding: 10px 20px;
+      background-color: steelblue;
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #4682b4;
+    }
+    .tooltip {
+      position: absolute;
+      opacity: 0;
+      background-color: rgba(0,0,0,0.7);
+      color: white;
+      padding: 5px;
+      border-radius: 3px;
+      font-size: 12px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <label for="data_type">选择数据类型: </label>
+  <select id="data_type">
+    <option value="pollutant">污染物</option>
+    <option value="meteorological">气象变量</option>
+  </select>
+
+  <label for="pollutant" id="pollutant_label" style="display: none;">选择污染物: </label>
+  <select id="pollutant" style="display: none;">
+    <option value="PM2.5(微克每立方米)">PM2.5</option>
+    <option value=" PM10(微克每立方米)">PM10</option>
+    <option value=" SO2(微克每立方米)">SO2</option>
+    <option value=" NO2(微克每立方米)">NO2</option>
+    <option value=" CO(毫克每立方米)">CO</option>
+    <option value=" O3(微克每立方米)">O3</option>
+  </select>
+
+  <label for="meteorological" id="meteorological_label" style="display: none;">选择气象变量: </label>
+  <select id="meteorological" style="display: none;">
+    <option value=" U(m/s)">风速U</option>
+    <option value=" V(m/s)">风速V</option>
+    <option value=" TEMP(K)">温度</option>
+    <option value=" RH(%)">湿度</option>
+    <option value=" PSFC(Pa)">气压</option>
+  </select>
+
+  <br />
+
+  <label for="time_unit">选择时间单位: </label>
+  <select id="time_unit">
+    <option value="day">日</option>
+    <option value="month">月</option>
+    <option value="year">年</option>
+  </select>
+
+  <label for="start_time">选择起始时间: </label>
+  <input id="start_time">
+
+  <label for="end_time">选择结束时间: </label>
+  <input id="end_time">
+
+  <br />
+
+  <button id="confirm_button">确认</button>
+  <button id="compare_button" style="display: none;">对比</button>
+
+  <div id="chart"></div>
+
+  <script>
+    const startYear = 2013;
+    const endYear = 2017;
+
+    function handleDataTypeVisibility() {
+      const dataType = document.getElementById("data_type").value;
+      if (dataType === "pollutant") {
+        document.getElementById("pollutant_label").style.display = "inline";
+        document.getElementById("pollutant").style.display = "inline";
+        document.getElementById("meteorological_label").style.display = "none";
+        document.getElementById("meteorological").style.display = "none";
+      } else {
+        document.getElementById("pollutant_label").style.display = "none";
+        document.getElementById("pollutant").style.display = "none";
+        document.getElementById("meteorological_label").style.display = "inline";
+        document.getElementById("meteorological").style.display = "inline";
+      }
+    }
+
+    function adjustDatePickers() {
+      const unit = document.getElementById("time_unit").value;
+      const startInput = document.getElementById("start_time");
+      const endInput = document.getElementById("end_time");
+
+      if (unit === "day") {
+        startInput.type = "date";
+        endInput.type = "date";
+        startInput.min = `${startYear}-01-01`;
+        startInput.max = `${endYear}-01-31`;
+        endInput.min = `${startYear}-01-01`;
+        endInput.max = `${endYear}-01-31`;
+        startInput.value = `${startYear}-01-01`;
+        endInput.value = `${endYear}-01-31`;
+      } else if (unit === "month") {
+        startInput.type = "month";
+        endInput.type = "month";
+        startInput.min = `${startYear}-01`;
+        startInput.max = `${endYear}-01`;
+        endInput.min = `${startYear}-01`;
+        endInput.max = `${endYear}-01`;
+        startInput.value = `${startYear}-01`;
+        endInput.value = `${endYear}-01`;
+      } else if (unit === "year") {
+        startInput.type = "number";
+        endInput.type = "number";
+        startInput.min = startYear;
+        startInput.max = endYear;
+        endInput.min = startYear;
+        endInput.max = endYear;
+        startInput.value = startYear;
+        endInput.value = endYear;
+      }
+    }
+
+    window.onload = () => {
+      handleDataTypeVisibility();
+      adjustDatePickers();
+    };
+
+    document.getElementById("data_type").addEventListener("change", handleDataTypeVisibility);
+    document.getElementById("time_unit").addEventListener("change", adjustDatePickers);
+
+    function fetchData(variable, unit, startTime, endTime, append = false) {
+    let filePath = '';
+    if (unit === 'day') {
+        filePath = 'avgdata/Daily_averages.csv';
+    } else if (unit === 'month') {
+        filePath = 'avgdata/Monthly_averages.csv';
+    } else if (unit === 'year') {
+        filePath = 'avgdata/Yearly_averages.csv';
+    }
+
+    console.log('加载文件:', filePath);
+
+    d3.csv(filePath).then(data => {
+        let filteredData = data.filter(d => {
+        const dateStr = d.date.replace(/-/g, ''); 
+        return dateStr >= startTime && dateStr <= endTime;
+        });
+
+        let queue = filteredData.map(d => ({
+        date: d.date,
+        value: +d[variable]  
+        }));
+
+        console.log('提取数据队列:', queue);
+
+        renderChart(queue, unit, startTime, endTime, append, variable);
+    }).catch(err => {
+        console.error('数据加载失败:', err);
+    });
+    }
+
+    function renderChart(data, unit, startTime, endTime, append, variable) {
+    const margin = { top: 50, right: 40, bottom: 100, left: 60 };
+    const width = 960 - margin.left - margin.right;
+    const height = 500 - margin.top - margin.bottom;
+
+    if (!append) {
+        d3.select("#chart").html('');
+    }
+
+    const container = d3.select("#chart")
+        .append("div")
+        .attr("class", "chart-container")
+        .style("width", `${width + margin.left + margin.right}px`) // 限制容器宽度
+        .style("margin", "0 auto"); // 水平居中
+
+    // 添加标题
+    container.append("h3")
+        .text(`${startTime} - ${endTime} ${variable}`)
+        .style("text-align", "center")
+        .style("margin-bottom", "10px");
+
+    // 添加 svg
+    const svg = container.append("svg")
+        .attr("width", width + margin.left + margin.right)
+        .attr("height", height + margin.top + margin.bottom)
+        .append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    const x = d3.scaleBand()
+        .domain(data.map((d, i) => i)) 
+        .range([0, width])
+        .padding(0.1);
+
+    const y = d3.scaleLinear()
+        .domain([0, d3.max(data, d => d.value)]).nice()
+        .range([height, 0]);
+
+    const xAxis = d3.axisBottom(x)
+        .tickFormat(i => data[i].date); 
+
+    const yAxis = d3.axisLeft(y);
+
+    svg.append("g")
+        .attr("transform", `translate(0,${height})`)
+        .call(xAxis)
+        .selectAll("text")
+        .style("text-anchor", "end")
+        .attr("transform", "rotate(-45)")
+        .style("font-size", "12px");
+
+    svg.append("g")
+        .call(yAxis);
+
+    const line = d3.line()
+        .x((d, i) => x(i) + x.bandwidth() / 2) 
+        .y(d => y(d.value));
+
+    svg.append("path")
+        .datum(data)
+        .attr("fill", "none")
+        .attr("stroke", "steelblue")
+        .attr("stroke-width", 2)
+        .attr("d", line);
+
+    svg.selectAll(".dot")
+        .data(data)
+        .enter().append("circle")
+        .attr("class", "dot")
+        .attr("cx", (d, i) => x(i) + x.bandwidth() / 2)
+        .attr("cy", d => y(d.value))
+        .attr("r", 5)
+        .style("fill", "steelblue")
+        .style("stroke", "white")
+        .style("stroke-width", 1.5)
+        .on("mouseover", function(event, d) {
+        tooltip.transition().duration(200).style("opacity", 1);
+        tooltip.html(`Date: ${d.date}<br>Value: ${d.value}`)
+            .style("left", (event.pageX + 5) + "px")
+            .style("top", (event.pageY - 28) + "px");
+        })
+        .on("mouseout", function() {
+        tooltip.transition().duration(500).style("opacity", 0);
+        });
+
+    const tooltip = d3.select("body").append("div")
+        .attr("class", "tooltip")
+        .style("opacity", 0)
+        .style("position", "absolute")
+        .style("background-color", "rgba(0,0,0,0.7)")
+        .style("color", "white")
+        .style("padding", "5px")
+        .style("border-radius", "3px")
+        .style("font-size", "12px")
+        .style("pointer-events", "none");
+    }
+
+    document.getElementById("confirm_button").addEventListener("click", () => {
+    const dataType = document.getElementById("data_type").value;
+    const variable = dataType === 'pollutant' 
+        ? document.getElementById("pollutant").value 
+        : document.getElementById("meteorological").value;
+    
+    const unit = document.getElementById("time_unit").value;
+    let startTime = document.getElementById("start_time").value;
+    let endTime = document.getElementById("end_time").value;
+
+    if (unit === "day" || unit === "month") {
+        startTime = startTime.replace(/-/g,''); 
+        endTime = endTime.replace(/-/g,'');
+    } 
+
+    console.log('选择的变量:', variable);
+    console.log('时间单位:', unit);
+    console.log('起始时间:', startTime);
+    console.log('结束时间:', endTime);
+
+    document.getElementById("compare_button").style.display = "inline";
+
+    fetchData(variable, unit, startTime, endTime, false)
+    });
+
+    document.getElementById("compare_button").addEventListener("click", () => {
+    const dataType = document.getElementById("data_type").value;
+    const variable = dataType === 'pollutant' 
+        ? document.getElementById("pollutant").value 
+        : document.getElementById("meteorological").value;
+    
+    const unit = document.getElementById("time_unit").value;
+    let startTime = document.getElementById("start_time").value;
+    let endTime = document.getElementById("end_time").value;
+
+    if (unit === "day" || unit === "month") {
+        startTime = startTime.replace(/-/g,''); 
+        endTime = endTime.replace(/-/g,'');
+    } 
+
+    console.log('对比 - 选择的变量:', variable);
+    console.log('时间单位:', unit);
+    console.log('起始时间:', startTime);
+    console.log('结束时间:', endTime);
+
+    fetchData(variable, unit, startTime, endTime, true);
+    });
+  </script>
+</body>
+</html>
